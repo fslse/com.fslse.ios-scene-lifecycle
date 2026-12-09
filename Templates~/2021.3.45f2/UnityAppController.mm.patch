@@ -1,0 +1,135 @@
+--- a/Classes/UnityAppController.mm
++++ b/Classes/UnityAppController.mm
+@@ -1,4 +1,5 @@
+ #import "UnityAppController.h"
++#import "UI/UnityScene.h"
+ #import "UnityAppController+ViewHandling.h"
+ #import "UnityAppController+Rendering.h"
+ #import "iPhone_Sensors.h"
+@@ -149,6 +150,8 @@
+
+     InitUnityReplayKit();
+ #endif
++
++    UnityDeliverPendingSceneLinks(self);
+ }
+
+ extern "C" void UnityDestroyDisplayLink()
+@@ -279,7 +282,7 @@
+     if (url)
+     {
+         notifData[@"url"] = url;
+-        UnitySetAbsoluteURL(url.absoluteString.UTF8String);
++        UnitySetAbsoluteURLFromCallback(url);
+     }
+     if (sourceApplication) notifData[@"sourceApplication"] = sourceApplication;
+     if (annotation) notifData[@"annotation"] = annotation;
+@@ -297,7 +300,7 @@
+ {
+     NSURL* url = userActivity.webpageURL;
+     if (url)
+-        UnitySetAbsoluteURL(url.absoluteString.UTF8String);
++        UnitySetAbsoluteURLFromCallback(url);
+     return YES;
+ }
+
+@@ -306,10 +309,7 @@
+     AppController_SendNotificationWithArg(kUnityWillFinishLaunchingWithOptions, launchOptions);
+     NSURL* url = [self extractURLFromLaunchOptions: launchOptions];
+     if (url != nil)
+-    {
+-        [self initUnityApplicationNoGraphics];
+-        UnitySetAbsoluteURL(url.absoluteString.UTF8String);
+-    }
++        UnityPrepareLaunchURL(self, url);
+     return YES;
+ }
+
+@@ -348,7 +348,8 @@
+     UIWindowScene *foregroundScene = nil, *backgroundScene = nil;
+     for (UIScene* scene in scenes)
+     {
+-        if (![scene isKindOfClass: [UIWindowScene class]])
++        if (![scene isKindOfClass: [UIWindowScene class]]
++            || ![scene.session.role isEqualToString: UIWindowSceneSessionRoleApplication])
+             continue;
+         UIWindowScene* windowScene = (UIWindowScene*)scene;
+
+@@ -384,13 +385,6 @@
+
+ #endif
+
+-    // if application is in background, don't initialize Unity
+-    // this happens if app uses location fence, notifications with content/actions, ...
+-    // initUnityWithApplication: initializes rendering, possibly loads scene and calls Start(), none meant for background
+-    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)
+-        return YES;
+-
+-    [self initUnityWithApplication: application];
+     return YES;
+ }
+
+@@ -402,7 +396,7 @@
+     UnityInitApplicationNoGraphics(UnityDataBundleDir());
+ }
+
+-- (void)initUnityWithApplication:(UIApplication*)application
++- (void)initUnityWithScene:(UIWindowScene*)scene
+ {
+     if (_unityEngineInitialized)
+         return;
+@@ -414,12 +408,10 @@
+     [self selectRenderingAPI];
+     [UnityRenderingView InitializeForAPI: self.renderingAPI];
+
+-#if (PLATFORM_IOS && defined(__IPHONE_13_0)) || (PLATFORM_TVOS && defined(__TVOS_13_0))
+-    if (@available(iOS 13, tvOS 13, *))
+-        _window = [[UIWindow alloc] initWithWindowScene: [self pickStartupWindowScene: application.connectedScenes]];
++    if (scene != nil)
++        _window = [[UIWindow alloc] initWithWindowScene: scene];
+     else
+-#endif
+-    _window = [[UIWindow alloc] initWithFrame: [UIScreen mainScreen].bounds];
++        _window = [[UIWindow alloc] init];
+
+     _unityView = [self createUnityView];
+
+@@ -433,6 +425,8 @@
+
+     // if you wont use keyboard you may comment it out at save some memory
+     [KeyboardDelegate Initialize];
++
++    UIApplication* application = UIApplication.sharedApplication;
+
+ #if UNITY_DEVELOPER_BUILD
+     // Causes a black screen after splash screen, but would deadlock if waiting for manged debugger otherwise
+@@ -453,11 +447,20 @@
+ - (void)applicationDidEnterBackground:(UIApplication*)application
+ {
+     ::printf("-> applicationDidEnterBackground()\n");
++    if (_displayLink != nil && !_displayLink.paused)
++    {
++        _displayLinkPausedInBackground = _displayLink;
++        _displayLink.paused = YES;
++    }
+ }
+
+ - (void)applicationWillEnterForeground:(UIApplication*)application
+ {
+     ::printf("-> applicationWillEnterForeground()\n");
++    // Only resume the same link that this controller paused.
++    if (_displayLinkPausedInBackground == _displayLink)
++        _displayLinkPausedInBackground.paused = NO;
++    _displayLinkPausedInBackground = nil;
+
+     // applicationWillEnterForeground: might sometimes arrive *before* actually initing unity (e.g. locking on startup)
+     if (_unityAppReady)
+@@ -491,7 +494,7 @@
+     }
+     else
+     {
+-        [self initUnityWithApplication: application];
++        [self initUnityWithScene: [self pickStartupWindowScene: application.connectedScenes]];
+     }
+
+     _didResignActive = false;

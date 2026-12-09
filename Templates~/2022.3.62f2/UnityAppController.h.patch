@@ -1,0 +1,19 @@
+--- a/Classes/UnityAppController.h
++++ b/Classes/UnityAppController.h
+@@ -13,6 +13,7 @@
+ {
+     UnityView*          _unityView;
+     CADisplayLink*      _displayLink;
++    __weak CADisplayLink* _displayLinkPausedInBackground;
+
+     UIWindow*           _window;
+     UIView*             _rootView;
+@@ -43,6 +44,8 @@
+ // this one is called at at the very end of didFinishLaunchingWithOptions:
+ // it will start showing unity view and rendering unity content
+ - (void)startUnity:(UIApplication*)application;
++
++- (void)initUnityWithScene:(UIWindowScene*)scene;
+
+ // this is a part of UIApplicationDelegate protocol starting with ios5
+ // setter will be generated empty

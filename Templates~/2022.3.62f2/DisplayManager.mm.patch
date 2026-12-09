@@ -1,0 +1,45 @@
+--- a/Classes/Unity/DisplayManager.mm
++++ b/Classes/Unity/DisplayManager.mm
+@@ -95,6 +95,18 @@
+     [self createView: useForRendering showRightAway: YES];
+ }
+
++#if !PLATFORM_VISIONOS
++- (UIWindowScene*)sceneForScreen:(UIScreen*)screen
++{
++    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes)
++    {
++        if ([scene isKindOfClass: UIWindowScene.class] && ((UIWindowScene*)scene).screen == screen)
++            return (UIWindowScene*)scene;
++    }
++    return nil;
++}
++#endif
++
+ - (void)createView:(BOOL)useForRendering showRightAway:(BOOL)showRightAway;
+ {
+ #if !PLATFORM_VISIONOS
+@@ -104,7 +116,7 @@
+     {
+ #if !PLATFORM_VISIONOS
+         UIWindow* window = [[UIWindow alloc] initWithFrame: _screen.bounds];
+-        window.screen = _screen;
++        window.windowScene = [self sceneForScreen: _screen];
+
+         UIView* view = [(useForRendering ? [UnityRenderingView alloc] : [UIView alloc]) initWithFrame: _screen.bounds];
+         view.contentScaleFactor = UnityScreenScaleFactor(_screen);
+@@ -125,8 +137,11 @@
+
+ - (void)shouldShowWindow:(BOOL)show
+ {
+-    _window.hidden = show ? NO : YES;
+-#if !PLATFORM_VISIONOS
+-    _window.screen = show ? _screen : nil;
++    if (_window.hidden != show)
++        return;
++
++    _window.hidden = !show;
++#if !PLATFORM_VISIONOS
++    _window.windowScene = show ? [self sceneForScreen: _screen] : nil;
+ #endif
+ }

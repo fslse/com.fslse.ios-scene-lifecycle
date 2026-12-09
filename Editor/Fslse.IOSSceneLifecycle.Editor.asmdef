@@ -1,0 +1,7 @@
+{
+  "name": "Fslse.IOSSceneLifecycle.Editor",
+  "rootNamespace": "Fslse.IOSSceneLifecycle.Editor",
+  "includePlatforms": ["Editor"],
+  "defineConstraints": ["UNITY_IOS"],
+  "autoReferenced": false
+}

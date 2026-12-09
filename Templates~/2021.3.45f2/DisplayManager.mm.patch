@@ -1,0 +1,41 @@
+--- a/Classes/Unity/DisplayManager.mm
++++ b/Classes/Unity/DisplayManager.mm
+@@ -76,13 +76,23 @@
+     [self createView: useForRendering showRightAway: YES];
+ }
+
++- (UIWindowScene*)sceneForScreen:(UIScreen*)screen
++{
++    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes)
++    {
++        if ([scene isKindOfClass: UIWindowScene.class] && ((UIWindowScene*)scene).screen == screen)
++            return (UIWindowScene*)scene;
++    }
++    return nil;
++}
++
+ - (void)createView:(BOOL)useForRendering showRightAway:(BOOL)showRightAway;
+ {
+     NSAssert(_screen != [UIScreen mainScreen], @"DisplayConnection for mainScreen should be created with createWithWindow:andView:");
+     if (_view == nil)
+     {
+         UIWindow* window = [[UIWindow alloc] initWithFrame: _screen.bounds];
+-        window.screen = _screen;
++        window.windowScene = [self sceneForScreen: _screen];
+
+         UIView* view = [(useForRendering ? [UnityRenderingView alloc] : [UIView alloc]) initWithFrame: _screen.bounds];
+         view.contentScaleFactor = UnityScreenScaleFactor(_screen);
+@@ -99,8 +109,11 @@
+
+ - (void)shouldShowWindow:(BOOL)show
+ {
+-    _window.hidden = show ? NO : YES;
+-    _window.screen = show ? _screen : nil;
++    if (_window.hidden != show)
++        return;
++
++    _window.hidden = !show;
++    _window.windowScene = show ? [self sceneForScreen: _screen] : nil;
+ }
+
+ - (UnityDisplaySurfaceBase*)initRendering
