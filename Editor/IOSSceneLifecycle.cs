@@ -68,7 +68,7 @@ namespace Fslse.IOSSceneLifecycle.Editor
                     foreach (var manifest in GetTargetManifests(plist.root, target))
                     {
                         if (!HasPrimaryScene(plist.root, manifest.Key))
-                            return $"{message} No primary UIScene configuration was found in {manifest.Key} for target {manifest.Target}. Use a supported editor version or an editor with built-in UIScene support.";
+                            return $"{message} Could not verify a delegate or storyboard for the default application scene in {manifest.Key} for target {manifest.Target}. If the app configures scenes in code, verify its scene delegate there.";
                     }
                     return null;
                 }
@@ -99,7 +99,16 @@ namespace Fslse.IOSSceneLifecycle.Editor
                 && configurationsElement is PlistElementDict configurations
                 && configurations.values.TryGetValue(ApplicationSceneRole, out var sessionsElement)
                 && sessionsElement is PlistElementArray sessions
-                && sessions.values.Exists(session => session is PlistElementDict configuration && configuration.values.Count > 0);
+                && sessions.values.Count > 0
+                && sessions.values[0] is PlistElementDict configuration
+                && (HasNonEmptyString(configuration, "UISceneDelegateClassName")
+                    || HasNonEmptyString(configuration, "UISceneStoryboardFile"));
+        }
+
+        private static bool HasNonEmptyString(PlistElementDict dict, string key)
+        {
+            return dict.values.TryGetValue(key, out var value) && value is PlistElementString
+                && !string.IsNullOrWhiteSpace(value.AsString());
         }
 
         private static IEnumerable<(string Key, string Target)> GetTargetManifests(
@@ -131,6 +140,9 @@ namespace Fslse.IOSSceneLifecycle.Editor
             string framework = project.GetUnityFrameworkTargetGuid();
             if (string.IsNullOrEmpty(framework))
                 throw new BuildFailedException("The iOS UIScene backport requires the UnityFramework Xcode target.");
+            bool usesLegacyNotifications = templateVersion == "2021.3.45f2";
+            if (usesLegacyNotifications)
+                project.AddFrameworkToProject(framework, "UserNotifications.framework", false);
             // Validate the generated sources and templates before writing the export.
             var patchedFiles = new List<(string Path, string Content)>();
             string versionDirectory = Path.Combine(templates, templateVersion);
@@ -154,11 +166,17 @@ namespace Fslse.IOSSceneLifecycle.Editor
             {
                 string path = SceneDirectory + name;
                 string destination = Path.Combine(buildPath, path);
-                string content = File.ReadAllText(Path.Combine(templates, name));
-                if (!File.Exists(destination))
+                string baseTemplate = File.ReadAllText(Path.Combine(templates, name)).Replace("\r\n", "\n");
+                string content = usesLegacyNotifications && name == "UnityScene.mm"
+                    ? ApplyPatch(baseTemplate, Path.Combine(versionDirectory, name + ".patch")) : baseTemplate;
+                string existing = File.Exists(destination) ? File.ReadAllText(destination).Replace("\r\n", "\n") : null;
+                if (existing != content)
+                {
+                    // Previous exports used the shared scene template on all three versions.
+                    if (existing != null && existing != baseTemplate)
+                        throw new BuildFailedException($"Existing scene source differs from the package template: {destination}. Export to a new directory or merge the native integration.");
                     sceneFiles.Add((destination, content));
-                else if (File.ReadAllText(destination).Replace("\r\n", "\n") != content.Replace("\r\n", "\n"))
-                    throw new BuildFailedException($"Existing scene source differs from the package template: {destination}. Export to a new directory or merge the native integration.");
+                }
                 string guid = project.FindFileGuidByProjectPath(path);
                 if (string.IsNullOrEmpty(guid))
                 {
@@ -205,6 +223,7 @@ namespace Fslse.IOSSceneLifecycle.Editor
             if (sessions.values.Count == 0)
                 sessions.AddDict();
 
+            var configurationNames = new HashSet<string>(StringComparer.Ordinal);
             for (int index = 0; index < sessions.values.Count; index++)
             {
                 string location = $"{ApplicationSceneRole}[{index}]";
@@ -214,13 +233,13 @@ namespace Fslse.IOSSceneLifecycle.Editor
                     throw new BuildFailedException($"{location} cannot use a storyboard with the iOS UIScene backport.");
 
                 const string nameKey = "UISceneConfigurationName";
-                if (session.values.TryGetValue(nameKey, out var name))
-                {
-                    if (!(name is PlistElementString) || string.IsNullOrWhiteSpace(name.AsString()))
-                        throw new BuildFailedException($"{location} has an invalid {nameKey}.");
-                }
-                else if (sessions.values.Count == 1)
+                if (sessions.values.Count == 1 && !session.values.ContainsKey(nameKey))
                     session.SetString(nameKey, "Default Configuration");
+                if (!HasNonEmptyString(session, nameKey))
+                    throw new BuildFailedException($"{location} requires a non-empty {nameKey}.");
+                string name = session[nameKey].AsString();
+                if (!configurationNames.Add(name))
+                    throw new BuildFailedException($"{location} has duplicate {nameKey} '{name}'.");
 
                 SetPrimarySceneValue(session, "UISceneClassName", "UIWindowScene", location);
                 SetPrimarySceneValue(session, "UISceneDelegateClassName", "UnityScene", location);

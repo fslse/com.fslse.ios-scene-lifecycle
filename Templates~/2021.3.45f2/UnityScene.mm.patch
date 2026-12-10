@@ -1,0 +1,49 @@
+--- a/Classes/UI/UnityScene.mm
++++ b/Classes/UI/UnityScene.mm
+@@ -1,4 +1,5 @@
+ #import "UnityScene.h"
++#import <UserNotifications/UserNotifications.h>
+ #import "UnityAppController.h"
+ #include "Unity/UnityInterface.h"
+
+@@ -97,6 +98,32 @@
+         ForwardLink(activity.webpageURL, nil, activity);
+ }
+
++// Mirror the 2021 player's didFinishLaunchingWithOptions: delivery before the game starts.
++static void DeliverLaunchLocalNotification(UNNotificationResponse* response)
++{
++    if (_unityAppReady || ![response.actionIdentifier isEqualToString: UNNotificationDefaultActionIdentifier])
++        return;
++
++    UNNotification* notification = response.notification;
++    UNNotificationRequest* request = notification.request;
++    if (request == nil || [request.trigger isKindOfClass: UNPushNotificationTrigger.class])
++        return;
++
++    UNNotificationContent* content = request.content;
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++    UILocalNotification* legacy = [[UILocalNotification alloc] init];
++    legacy.userInfo = content.userInfo;
++    legacy.alertTitle = content.title;
++    legacy.alertBody = content.body;
++    legacy.alertLaunchImage = content.launchImageName;
++    legacy.applicationIconBadgeNumber = content.badge.integerValue;
++    legacy.category = content.categoryIdentifier;
++    legacy.fireDate = notification.date;
++    UnitySendLocalNotification(legacy);
++#pragma clang diagnostic pop
++}
++
+ static BOOL IsApplicationScene(UIScene* scene)
+ {
+     return [scene isKindOfClass: UIWindowScene.class]
+@@ -109,6 +136,7 @@
+ {
+     if (!IsApplicationScene(scene))
+         return;
++    DeliverLaunchLocalNotification(options.notificationResponse);
+     for (UIOpenURLContext* context in options.URLContexts)
+         OpenURLContext(context);
+     for (NSUserActivity* activity in options.userActivities)
